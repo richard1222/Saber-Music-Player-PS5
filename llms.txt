@@ -1,0 +1,9 @@
+# Saber Music Player
+
+PS5 music player with playlists, radio, YouTube, Twitch and podcasts.
+
+Status: PPSA99363, web UI port 8734. Installed and registered 2026-12-29; launch test is Richard's. Radio stations carried over from Neon Lounge.
+
+Author: Richard (Saber). Contributor: Saber (Muse).
+No game files included. Source is in src/. README.md is the main doc.
+Discord: https://discord.gg/kxjXMva2NG

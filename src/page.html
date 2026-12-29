@@ -1,0 +1,297 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saber Music Player</title>
+<style>
+body{background:#0a0a18;color:#e8e8ff;font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:980px;margin:auto}
+h1{color:#0ff;text-shadow:0 0 12px #0ff;margin:4px 0}h2{color:#f0f}
+button{background:#1a1a3a;color:#e8e8ff;border:1px solid #0ff;border-radius:8px;padding:8px 12px;margin:2px;cursor:pointer}
+button.on{background:#0ff;color:#000}input,select{background:#111128;color:#e8e8ff;border:1px solid #335;border-radius:8px;padding:8px;margin:2px}
+li{padding:6px;cursor:pointer;border-bottom:1px solid #222244;list-style:none}li.playing{color:#0ff}ul{padding:0}
+small{color:#8888bb}canvas{width:100%;height:150px;background:#050510;border:1px solid #222244;border-radius:8px}
+.tab{display:none}.tab.active{display:block}.row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+#cover{width:120px;height:120px;object-fit:cover;border-radius:10px;border:1px solid #335;display:none}
+#lyrics{max-height:220px;overflow:auto;background:#050510;border:1px solid #222244;border-radius:8px;padding:8px}
+#lyrics div{opacity:.55;padding:2px}#lyrics div.cur{opacity:1;color:#0ff;font-weight:bold}
+iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000}
+.note{background:#141432;border:1px solid #335;border-radius:8px;padding:8px}
+</style></head><body>
+<h1>🎵 Saber Music Player</h1>
+<p class="note"><b>Honest playback:</b> audio/video plays in <b>this viewing browser</b> (phone/PC), not through PS5 speakers — same as Neon Lounge. The PS5 tile serves your local MP3s and this page; YouTube/Twitch/radio/podcasts stream directly from those services to your browser.</p>
+<div class="row"><img id="cover" alt="cover art"><div><div id="now">Nothing playing</div><small id="src"></small></div></div>
+<canvas id="viz" width="900" height="150"></canvas>
+<div class="row">
+<button id="prev">⏮ Prev</button><button id="play">▶ Play</button><button id="next">⏭ Next</button>
+<button id="shuffle">Shuffle</button><button id="repeat">Repeat: off</button>
+<label>Seek <input id="seek" type="range" min="0" max="1000" value="0" style="width:180px"></label><span id="time">0:00 / 0:00</span>
+<label>Volume <input id="vol" type="range" min="0" max="100" value="90"></label>
+</div>
+<audio id="au" crossorigin="anonymous"></audio>
+<div class="row" id="tabs"></div>
+
+<section class="tab" id="tab-Library">
+<h2>Library <small id="count"></small></h2>
+<div class="row"><input id="search" placeholder="Search tracks / folders" size="28">
+<select id="group"><option value="folder">Group: folder/album</option><option value="flat">Flat list</option></select>
+<button id="rescan">Rescan MP3s</button></div>
+<p><small>Local scan: <code>/data/music</code> on the PS5 (plus /app0/music, USB/ext music folders if present). The SMB share <b>SaberMusic</b> cannot be browsed by this title (no SMB client in a ps5link title) — that is not faked. Optional Neptune HTTP endpoint below can serve that library over HTTP instead.</small></p>
+<div class="row"><input id="neptune" size="42" placeholder="Neptune HTTP music endpoint, e.g. http://192.168.1.240:8736">
+<button id="loadNeptune">Load endpoint tracks</button><span id="neptuneMsg"></span></div>
+<p><small>Endpoint contract: GET <code>{endpoint}/tracks.json</code> → <code>{"tracks":[{"name":"…","url":"http://…/song.mp3","folder":"…"}]}</code> (or a bare array). Nothing is claimed reachable until it answers.</small></p>
+<ul id="list"></ul>
+<h2>Queue</h2><ul id="queue"></ul><button id="clearQ">Clear queue</button>
+<h2>Lyrics</h2><div id="lyrics"><small>No lyrics loaded. Sidecar <code>.lrc</code> with the same name as the MP3 is parsed and highlighted in sync when present; otherwise this honestly stays empty.</small></div>
+</section>
+
+<section class="tab" id="tab-Playlists">
+<h2>Playlists</h2>
+<p><small>Folder-as-playlist: every library folder below plays as a playlist. Custom playlists save to <code>/data/saber-music/playlists.json</code> on the PS5 if the title can write there, with a browser-local backup either way (status shown on save).</small></p>
+<div class="row"><input id="plName" placeholder="New playlist name"><button id="plCreate">Create from queue</button><span id="plMsg"></span></div>
+<ul id="playlists"></ul><h3>Folders as playlists</h3><ul id="folderPls"></ul>
+</section>
+
+<section class="tab" id="tab-Radio">
+<h2>Internet Radio</h2><p><small>Stations carried over from Richard's Neon Lounge (SomaFM, Radio Paradise, KEXP) — public streams played directly by your browser. Visualizer may stay flat on cross-origin streams (CORS).</small></p>
+<ul id="radio"></ul>
+<div class="row"><input id="customStream" size="48" placeholder="Custom stream URL (http/https)"><button id="playCustom">Play custom stream</button>
+<button id="favStream">★ Save favorite</button></div><ul id="radioFavs"></ul>
+</section>
+
+<section class="tab" id="tab-YouTube">
+<h2>YouTube</h2><p><small>Official YouTube iframe embed — paste a video URL or ID. Playback/ads/account rules are YouTube's; nothing is downloaded or extracted.</small></p>
+<div class="row"><input id="ytInput" size="44" placeholder="YouTube URL or video ID"><button id="ytPlay">Play</button><button id="ytFav">★ Save favorite</button></div>
+<div id="ytPlayer"></div><ul id="ytFavs"></ul>
+</section>
+
+<section class="tab" id="tab-Twitch">
+<h2>Twitch</h2><p><small>Official Twitch embed — paste a channel name/URL, VOD URL, or clip URL. Twitch requires the embedding hostname as <code>parent</code>; if you opened this page by IP and Twitch refuses, that is Twitch's embed rule, shown honestly rather than worked around.</small></p>
+<div class="row"><input id="twInput" size="44" placeholder="Twitch channel, VOD or clip URL"><button id="twPlay">Play</button><button id="twFav">★ Save favorite</button></div>
+<div id="twPlayer"></div><ul id="twFavs"></ul>
+</section>
+
+<section class="tab" id="tab-Podcasts">
+<h2>Podcasts</h2><p><small>Add your own RSS feed URL. Episodes stream from the feed's enclosure URLs in your browser. Some feeds block browser fetching (CORS) — if so the error is shown; no proxy is faked.</small></p>
+<div class="row"><input id="podInput" size="52" placeholder="Podcast RSS feed URL"><button id="podLoad">Load feed</button><button id="podFav">★ Save feed</button></div>
+<div id="podMsg"></div><ul id="podFavs"></ul><ul id="episodes"></ul>
+</section>
+
+<h2>Discord RPC hook</h2>
+<div class="row"><label><input type="checkbox" id="rpcOn"> Send now-playing to Neptune</label>
+<input id="rpcUrl" size="40" value="http://192.168.1.240:8735/nowplaying"><span id="rpcMsg"></span></div>
+<p><small>Best-effort POST of now-playing JSON from this browser to that endpoint. Not claimed live until a listener there is tested.</small></p>
+<p><small>Built on Richard's Neon Lounge (station list, neon look, shuffle/repeat/visualizer ideas) — credit: Neon Lounge by Richard / UnoModdingTeam. New here: tabs, playlists/queue, search/grouping, cover art, synced .lrc lyrics, YouTube/Twitch official embeds, podcast RSS, custom streams, RPC hook.</small></p>
+
+<script>
+const $=id=>document.getElementById(id);
+const au=$('au'),now=$('now');
+let tracks=[],view=[],cur=-1,queue=[],shuffle=false,repeat=0,playlists=[],lrc=[],curName='';
+const stations=[
+["Groove Salad (SomaFM)","https://ice1.somafm.com/groovesalad-128-mp3"],
+["Lush (SomaFM)","https://ice1.somafm.com/lush-128-mp3"],
+["Secret Agent (SomaFM)","https://ice1.somafm.com/secretagent-128-mp3"],
+["Drone Zone (SomaFM)","https://ice1.somafm.com/dronezone-128-mp3"],
+["DEF CON Radio (SomaFM)","https://ice1.somafm.com/defcon-128-mp3"],
+["Boot Liquor (SomaFM)","https://ice1.somafm.com/bootliquor-128-mp3"],
+["Sonic Universe (SomaFM)","https://ice1.somafm.com/sonicuniverse-128-mp3"],
+["Underground 80s (SomaFM)","https://ice1.somafm.com/u80s-128-mp3"],
+["Ill Street Lounge (SomaFM)","https://ice1.somafm.com/illstreet-128-mp3"],
+["Radio Paradise","https://stream.radioparadise.com/mp3-192"],
+["KEXP","https://kexp.streamguys1.com/kexp160.aac"]];
+/* tabs */
+['Library','Playlists','Radio','YouTube','Twitch','Podcasts'].forEach((t,i)=>{
+ const b=document.createElement('button');b.textContent=t;if(!i)b.className='on';
+ b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.className='');b.className='on';
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));$('tab-'+t).classList.add('active');};
+ $('tabs').appendChild(b);});
+$('tab-Library').classList.add('active');
+/* favorites (browser-local) */
+const favs=k=>JSON.parse(localStorage.getItem('smp-'+k)||'[]');
+const setFavs=(k,v)=>localStorage.setItem('smp-'+k,JSON.stringify(v));
+function renderFavs(k,el,play){el.innerHTML='';favs(k).forEach((f,i)=>{const li=document.createElement('li');
+ li.textContent='★ '+f.label+'  ✕';li.title='Click play; ✕ area removes via button';
+ const del=document.createElement('button');del.textContent='Remove';del.onclick=e=>{e.stopPropagation();
+  const v=favs(k);v.splice(i,1);setFavs(k,v);renderFavs(k,el,play);};
+ li.onclick=()=>play(f.value);li.appendChild(del);el.appendChild(li);});}
+function addFav(k,label,value){if(!value)return;const v=favs(k);
+ if(!v.some(f=>f.value===value)){v.push({label:label||value,value});setFavs(k,v);}}
+/* RPC hook */
+function rpc(state){if(!$('rpcOn').checked)return;
+ fetch($('rpcUrl').value,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
+ body:JSON.stringify({app:'Saber Music Player',title:curName,state,ts:Date.now()})})
+ .then(()=>$('rpcMsg').textContent='sent (unverified)').catch(e=>$('rpcMsg').textContent='RPC send failed: '+e);}
+function setNow(name,src){curName=name;now.textContent='🎵 '+name;$('src').textContent=src||'';rpc('playing');}
+/* library */
+function fmt(s){if(!isFinite(s))return'0:00';s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+async function loadLyrics(t){lrc=[];const box=$('lyrics');
+ if(!t||t.remote||!t.hasLyrics){box.innerHTML='<small>No .lrc sidecar for this track — no lyrics shown.</small>';return;}
+ try{const txt=await(await fetch('/lyrics/'+t.i)).text();
+  txt.split(/\r?\n/).forEach(line=>{const m=line.match(/\[(\d+):(\d+(?:\.\d+)?)\](.*)/);
+   if(m)lrc.push({t:+m[1]*60+ +m[2],text:m[3]});});
+  lrc.sort((a,b)=>a.t-b.t);
+  box.innerHTML=lrc.length?'':'<small>.lrc present but no timed lines parsed.</small>';
+  lrc.forEach(l=>{const d=document.createElement('div');d.textContent=l.text;box.appendChild(d);});
+ }catch(e){box.innerHTML='<small>Lyrics fetch failed.</small>';}}
+function playTrack(t){if(!t)return;cur=t.i;au.src=t.remote?t.url:'/track/'+t.i;au.play();
+ setNow(t.name,t.remote?'Neptune HTTP endpoint':'PS5 local: '+t.path);
+ const c=$('cover');if(!t.remote&&t.hasCover){c.src='/cover/'+t.i;c.style.display='block';}else c.style.display='none';
+ loadLyrics(t);renderList();}
+function step(d){if(queue.length&&d>0){playTrack(queue.shift());renderQueue();return;}
+ if(!view.length)return;let idx=view.findIndex(t=>t.i===cur);
+ let n=shuffle?Math.floor(Math.random()*view.length):idx+d;
+ if(n<0)n=view.length-1;if(n>=view.length)n=0;playTrack(view[n]);}
+au.onended=()=>{rpc('ended');if(repeat===2){au.currentTime=0;au.play();}
+ else if(queue.length||repeat===1||shuffle||view.findIndex(t=>t.i===cur)<view.length-1)step(1);};
+au.onplay=()=>{$('play').textContent='⏸ Pause';rpc('playing');};
+au.onpause=()=>{$('play').textContent='▶ Play';rpc('paused');};
+$('play').onclick=()=>{if(!au.src&&view.length)playTrack(view[0]);else au.paused?au.play():au.pause();};
+$('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);
+$('shuffle').onclick=e=>{shuffle=!shuffle;e.target.className=shuffle?'on':'';};
+$('repeat').onclick=e=>{repeat=(repeat+1)%3;e.target.textContent='Repeat: '+['off','all','one'][repeat];};
+$('vol').oninput=e=>au.volume=e.target.value/100;au.volume=.9;
+au.ontimeupdate=()=>{if(au.duration)$('seek').value=au.currentTime/au.duration*1000;
+ $('time').textContent=fmt(au.currentTime)+' / '+fmt(au.duration);
+ if(lrc.length){let k=-1;lrc.forEach((l,i)=>{if(au.currentTime>=l.t)k=i;});
+  [...$('lyrics').children].forEach((d,i)=>d.className=i===k?'cur':'');
+  if(k>=0)$('lyrics').children[k].scrollIntoView({block:'nearest'});}};
+$('seek').oninput=e=>{if(au.duration)au.currentTime=e.target.value/1000*au.duration;};
+function trackLi(t){const li=document.createElement('li');if(t.i===cur)li.className='playing';
+ li.textContent=t.name+(t.hasLyrics?' ♪lrc':'')+(t.hasCover?' 🖼':'');li.title=t.path||t.url;
+ const q=document.createElement('button');q.textContent='+ Queue';
+ q.onclick=e=>{e.stopPropagation();queue.push(t);renderQueue();};
+ li.onclick=()=>playTrack(t);li.appendChild(q);return li;}
+function renderList(){const q=$('search').value.toLowerCase();
+ view=tracks.filter(t=>!q||(t.name+' '+(t.folder||'')).toLowerCase().includes(q));
+ const list=$('list');list.innerHTML='';
+ if($('group').value==='folder'){const groups={};
+  view.forEach(t=>{(groups[t.folder||'(root)']??=[]).push(t);});
+  Object.keys(groups).sort().forEach(g=>{const h=document.createElement('li');
+   h.innerHTML='<b>📁 '+g.replace(/</g,'&lt;')+'</b> ('+groups[g].length+') — click to play folder';
+   h.onclick=()=>{view=groups[g];playTrack(groups[g][0]);};list.appendChild(h);
+   groups[g].forEach(t=>list.appendChild(trackLi(t)));});
+ }else view.forEach(t=>list.appendChild(trackLi(t)));
+ renderFolderPls();}
+function renderQueue(){const el=$('queue');el.innerHTML='';
+ queue.forEach((t,i)=>{const li=document.createElement('li');li.textContent=(i+1)+'. '+t.name;
+  li.onclick=()=>{queue.splice(i,1);renderQueue();playTrack(t);};el.appendChild(li);});}
+$('clearQ').onclick=()=>{queue=[];renderQueue();};
+$('search').oninput=renderList;$('group').onchange=renderList;
+async function load(rescan){try{const r=await fetch(rescan?'/api/rescan':'/api/tracks');
+ const local=(await r.json()).tracks.map((t,i)=>({...t,i}));
+ tracks=local.concat(tracks.filter(t=>t.remote));
+ $('count').textContent='('+local.length+' local MP3s found)';renderList();}
+ catch(e){$('count').textContent='(track fetch failed: '+e+')';}}
+$('rescan').onclick=()=>load(true);
+$('loadNeptune').onclick=async()=>{const base=$('neptune').value.replace(/\/$/,'');if(!base)return;
+ localStorage.setItem('smp-neptune',base);
+ try{const j=await(await fetch(base+'/tracks.json')).json();
+  const arr=Array.isArray(j)?j:j.tracks;
+  const remote=arr.map((t,i)=>({name:t.name||t.url,url:t.url,folder:t.folder||'Neptune HTTP',remote:true,i:100000+i}));
+  tracks=tracks.filter(t=>!t.remote).concat(remote);
+  $('neptuneMsg').textContent=remote.length+' endpoint tracks loaded';renderList();
+ }catch(e){$('neptuneMsg').textContent='Endpoint unreachable / bad JSON: '+e;}};
+$('neptune').value=localStorage.getItem('smp-neptune')||'';
+/* playlists */
+function renderFolderPls(){const el=$('folderPls');if(!el)return;el.innerHTML='';
+ const groups={};tracks.forEach(t=>{(groups[t.folder||'(root)']??=[]).push(t);});
+ Object.keys(groups).sort().forEach(g=>{const li=document.createElement('li');
+  li.textContent='📁 '+g+' ('+groups[g].length+')';
+  li.onclick=()=>{view=groups[g];playTrack(groups[g][0]);};el.appendChild(li);});}
+function renderPlaylists(){const el=$('playlists');el.innerHTML='';
+ playlists.forEach((p,pi)=>{const li=document.createElement('li');
+  li.textContent='🎧 '+p.name+' ('+p.paths.length+')';
+  li.onclick=()=>{const ts=p.paths.map(path=>tracks.find(t=>(t.path||t.url)===path)).filter(Boolean);
+   if(ts.length){view=ts;playTrack(ts[0]);}else $('plMsg').textContent='No tracks from that playlist are in the current library.';};
+  const del=document.createElement('button');del.textContent='Delete';
+  del.onclick=e=>{e.stopPropagation();playlists.splice(pi,1);savePlaylists();};
+  li.appendChild(del);el.appendChild(li);});}
+async function savePlaylists(){localStorage.setItem('smp-playlists',JSON.stringify(playlists));renderPlaylists();
+ try{const r=await fetch('/api/playlists',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({playlists})});
+  $('plMsg').textContent=r.ok?'Saved to /data/saber-music/playlists.json on PS5 + browser backup.'
+   :'PS5 save failed (HTTP '+r.status+') — kept in browser backup only.';
+ }catch(e){$('plMsg').textContent='PS5 save failed — kept in browser backup only.';}}
+$('plCreate').onclick=()=>{const name=$('plName').value.trim()||'Playlist '+(playlists.length+1);
+ const src=queue.length?queue:view;
+ playlists.push({name,paths:src.map(t=>t.path||t.url)});savePlaylists();};
+(async()=>{try{const j=await(await fetch('/api/playlists')).json();
+  playlists=j.playlists||[];}catch(e){playlists=[];}
+ if(!playlists.length)playlists=JSON.parse(localStorage.getItem('smp-playlists')||'[]');
+ renderPlaylists();})();
+/* radio */
+stations.forEach(([n,u])=>{const li=document.createElement('li');li.textContent=n;
+ li.onclick=()=>{cur=-1;au.src=u;au.play();setNow('📻 '+n,'Internet radio — direct from station');};
+ $('radio').appendChild(li);});
+$('playCustom').onclick=()=>{const u=$('customStream').value.trim();if(!u)return;
+ cur=-1;au.src=u;au.play();setNow('📻 Custom stream',u);};
+$('favStream').onclick=()=>{addFav('radio',$('customStream').value,$('customStream').value.trim());
+ renderFavs('radio',$('radioFavs'),u=>{au.src=u;au.play();setNow('📻 '+u,'custom stream');});};
+renderFavs('radio',$('radioFavs'),u=>{au.src=u;au.play();setNow('📻 '+u,'custom stream');});
+/* YouTube official iframe API */
+let yt=null,ytReady=false;
+window.onYouTubeIframeAPIReady=()=>{ytReady=true;};
+const yts=document.createElement('script');yts.src='https://www.youtube.com/iframe_api';document.head.appendChild(yts);
+function ytId(s){s=s.trim();const m=s.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([\w-]{6,})/);return m?m[1]:s;}
+function playYT(v){const id=ytId(v);if(!id)return;au.pause();
+ if(yt&&yt.loadVideoById){yt.loadVideoById(id);}
+ else{$('ytPlayer').innerHTML='<div id="ytFrame"></div>';
+  const mk=()=>{yt=new YT.Player('ytFrame',{videoId:id,playerVars:{autoplay:1,rel:0},
+   events:{onStateChange:e=>{if(e.data===1)setNow('▶ YouTube '+id,'official YouTube embed');}}});};
+  if(ytReady&&window.YT)mk();else{const iv=setInterval(()=>{if(window.YT&&YT.Player){clearInterval(iv);mk();}},300);}}
+ setNow('▶ YouTube '+id,'official YouTube embed');}
+$('ytPlay').onclick=()=>playYT($('ytInput').value);
+$('ytFav').onclick=()=>{addFav('yt',$('ytInput').value,$('ytInput').value.trim());
+ renderFavs('yt',$('ytFavs'),playYT);};
+renderFavs('yt',$('ytFavs'),playYT);
+/* Twitch official embed */
+function playTW(v){v=v.trim();if(!v)return;au.pause();const parent=location.hostname||'localhost';
+ let src;const vod=v.match(/videos\/(\d+)/),clip=v.match(/clip\/([\w-]+)/),
+  ch=v.match(/twitch\.tv\/([\w]+)/);
+ if(clip)src='https://clips.twitch.tv/embed?clip='+clip[1]+'&parent='+parent;
+ else if(vod)src='https://player.twitch.tv/?video='+vod[1]+'&parent='+parent+'&autoplay=true';
+ else src='https://player.twitch.tv/?channel='+encodeURIComponent(ch?ch[1]:v)+'&parent='+parent+'&autoplay=true';
+ $('twPlayer').innerHTML='<iframe allowfullscreen src="'+src+'"></iframe>';
+ setNow('▶ Twitch '+v,'official Twitch embed (parent='+parent+')');}
+$('twPlay').onclick=()=>playTW($('twInput').value);
+$('twFav').onclick=()=>{addFav('tw',$('twInput').value,$('twInput').value.trim());
+ renderFavs('tw',$('twFavs'),playTW);};
+renderFavs('tw',$('twFavs'),playTW);
+/* Podcasts RSS */
+async function loadPod(url){url=url.trim();if(!url)return;$('podMsg').textContent='Fetching feed…';
+ try{const txt=await(await fetch(url)).text();
+  const doc=new DOMParser().parseFromString(txt,'text/xml');
+  const items=[...doc.querySelectorAll('item')];const el=$('episodes');el.innerHTML='';
+  const title=doc.querySelector('channel > title')?.textContent||url;
+  $('podMsg').textContent=title+': '+items.length+' episodes';
+  items.slice(0,200).forEach(it=>{const t=it.querySelector('title')?.textContent||'(episode)';
+   const enc=it.querySelector('enclosure')?.getAttribute('url');
+   const li=document.createElement('li');li.textContent=t+(enc?'':' (no enclosure)');
+   if(enc)li.onclick=()=>{cur=-1;au.src=enc;au.play();setNow('🎙 '+t,title+' — podcast enclosure');};
+   el.appendChild(li);});
+ }catch(e){$('podMsg').textContent='Feed fetch failed (often CORS): '+e;}}
+$('podLoad').onclick=()=>loadPod($('podInput').value);
+$('podFav').onclick=()=>{addFav('pod',$('podInput').value,$('podInput').value.trim());
+ renderFavs('pod',$('podFavs'),loadPod);};
+renderFavs('pod',$('podFavs'),loadPod);
+/* visualizer: anime bars + falling petals (Neon spectrum, extended) */
+const cv=$('viz'),cx=cv.getContext('2d');let analyser=null;
+const petals=Array.from({length:40},()=>({x:Math.random()*900,y:Math.random()*150,s:2+Math.random()*4,v:.3+Math.random()}));
+au.addEventListener('play',()=>{if(analyser)return;
+ try{const ctx=new(window.AudioContext||window.webkitAudioContext)();
+  const src=ctx.createMediaElementSource(au);analyser=ctx.createAnalyser();analyser.fftSize=256;
+  src.connect(analyser);analyser.connect(ctx.destination);}catch(e){}});
+(function draw(){requestAnimationFrame(draw);
+ const g=cx.createLinearGradient(0,0,0,cv.height);g.addColorStop(0,'#12082a');g.addColorStop(1,'#050510');
+ cx.fillStyle=g;cx.fillRect(0,0,cv.width,cv.height);
+ let level=0;
+ if(analyser){const d=new Uint8Array(analyser.frequencyBinCount);analyser.getByteFrequencyData(d);
+  const w=cv.width/d.length;
+  for(let i=0;i<d.length;i++){const h=d[i]/255*cv.height;level+=d[i];
+   cx.fillStyle='hsl('+(300-i*1.4)+',100%,65%)';cx.fillRect(i*w,cv.height-h,Math.max(1,w-1),h);}
+  level/=d.length*255;}
+ petals.forEach(p=>{p.y+=p.v+level*3;p.x+=Math.sin(p.y/20)*.6;
+  if(p.y>cv.height){p.y=-5;p.x=Math.random()*cv.width;}
+  cx.save();cx.translate(p.x,p.y);cx.rotate(p.y/30);
+  cx.fillStyle='rgba(255,150,200,.85)';cx.beginPath();
+  cx.ellipse(0,0,p.s,p.s*.55,0,0,7);cx.fill();cx.restore();});
+})();
+load(false);
+</script></body></html>
